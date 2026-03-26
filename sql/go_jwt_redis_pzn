@@ -1,0 +1,32 @@
+select current_database();
+SELECT table_name 
+FROM information_schema.tables 
+WHERE table_schema = 'public' 
+AND table_type = 'BASE TABLE';
+
+select * from users where email = 'fajar@kirim.mail';
+SELECT id, name, email, created_at FROM users WHERE email = 'fajar@kirim.mail';
+
+
+  SELECT current_database();
+  SELECT id, name, email, password, role, is_active, created_at, updated_at FROM users ORDER BY id;
+  SELECT last_value, is_called FROM users_id_seq;
+
+  INSERT INTO
+	users (name, email, password, role)
+VALUES
+	('fajar', 'fajar@kirim.mail', '$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy', 'user')
+RETURNING
+	id,
+	name,
+	email,
+	role,
+	is_active,
+	created_at,
+	updated_at;
+
+-- reset sequence
+SELECT setval(
+  pg_get_serial_sequence('users', 'id'),  -- finds the sequence linked to users.id
+  (SELECT MAX(id) FROM users)             -- sets it to the current max
+);

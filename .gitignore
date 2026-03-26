@@ -1,0 +1,7 @@
+# Environment files
+.env
+
+# PostgreSQL data
+data/
+backup/
+database-backup/*
