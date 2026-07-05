@@ -3,7 +3,6 @@
 # restore.sh - Restore single SQL file to PostgreSQL database
 # Usage: sh restore.sh <sql_file>  OR  bash restore.sh <sql_file>  OR  ./restore.sh <sql_file>
 
-# Load environment variables
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 ENV_FILE="$SCRIPT_DIR/../.env"
 
@@ -14,7 +13,6 @@ fi
 
 . "$ENV_FILE"
 
-# Check if SQL file is provided
 if [ -z "$1" ]; then
     echo "Usage: $0 <sql_file>"
     echo "Example: $0 database-backup/mydatabase.sql"
@@ -23,13 +21,18 @@ fi
 
 SQL_FILE="$1"
 
-# Check if file exists
 if [ ! -f "$SQL_FILE" ]; then
     echo "Error: SQL file not found: $SQL_FILE"
     exit 1
 fi
 
-# Get file info
+# Create temp pgpass to avoid password in process list
+PGPASS_TMP="/tmp/pgpass_restore_$$"
+trap 'rm -f "$PGPASS_TMP"' EXIT
+echo "127.0.0.1:5432:$POSTGRES_DB:$POSTGRES_USER:$POSTGRES_PASSWORD" > "$PGPASS_TMP"
+chmod 600 "$PGPASS_TMP"
+export PGPASSFILE="$PGPASS_TMP"
+
 FILE_SIZE=$(du -h "$SQL_FILE" | cut -f1)
 FILE_NAME=$(basename "$SQL_FILE")
 
@@ -53,13 +56,12 @@ fi
 
 echo "Restoring database..."
 
-# Check if file is gzipped
 case "$SQL_FILE" in
     *.gz)
-        gunzip -c "$SQL_FILE" | PGPASSWORD="$POSTGRES_PASSWORD" psql -h 127.0.0.1 -p 5432 -U "$POSTGRES_USER" -d "$POSTGRES_DB"
+        gunzip -c "$SQL_FILE" | psql -h 127.0.0.1 -p 5432 -U "$POSTGRES_USER" -d "$POSTGRES_DB"
         ;;
     *)
-        PGPASSWORD="$POSTGRES_PASSWORD" psql -h 127.0.0.1 -p 5432 -U "$POSTGRES_USER" -d "$POSTGRES_DB" < "$SQL_FILE"
+        psql -h 127.0.0.1 -p 5432 -U "$POSTGRES_USER" -d "$POSTGRES_DB" < "$SQL_FILE"
         ;;
 esac
 

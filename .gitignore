@@ -5,3 +5,8 @@
 data/
 backup/
 database-backup/*
+logs/
+*.log
+
+# ai
+.commandcode/*

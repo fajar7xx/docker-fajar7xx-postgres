@@ -15,6 +15,13 @@ fi
 
 . "$ENV_FILE"
 
+# Create temp pgpass
+PGPASS_TMP="/tmp/pgpass_restorealldb_$$"
+trap 'rm -f "$PGPASS_TMP"' EXIT
+echo "127.0.0.1:5432:$POSTGRES_DB:$POSTGRES_USER:$POSTGRES_PASSWORD" > "$PGPASS_TMP"
+chmod 600 "$PGPASS_TMP"
+export PGPASSFILE="$PGPASS_TMP"
+
 # Check if backup directory exists
 if [ ! -d "$BACKUP_DIR" ]; then
     echo "Error: Backup directory not found: $BACKUP_DIR"
@@ -44,27 +51,32 @@ TOTAL_COUNT=0
 
 # Process each SQL file
 for SQL_FILE in "$BACKUP_DIR"/*.sql "$BACKUP_DIR"/*.sql.gz; do
-    # Skip if no files found
-    if [ ! -f "$SQL_FILE" ]; then
-        continue
-    fi
+    [ -f "$SQL_FILE" ] || continue
 
     TOTAL_COUNT=$((TOTAL_COUNT + 1))
     FILE_NAME=$(basename "$SQL_FILE")
 
-    # Extract database name from filename
-    # Format: dump-dbname-timestamp.sql -> dbname
-    DB_NAME=$(echo "$FILE_NAME" | sed 's/^dump-//' | sed 's/-[0-9]*\.sql.*$//')
+    # Extract database name: dump-mydb-20250101_120000.sql.gz -> mydb
+    DB_NAME=$(echo "$FILE_NAME" | sed 's/^dump-//' | sed 's/-[0-9]\{8\}_[0-9]\{6\}\..*$//')
+
+    # Sanitize: only allow alphanumeric, underscore, and hyphen
+    DB_NAME_CLEAN=$(echo "$DB_NAME" | tr -cd '[:alnum:]_-')
+    if [ "$DB_NAME" != "$DB_NAME_CLEAN" ] || [ -z "$DB_NAME_CLEAN" ]; then
+        echo "SKIPPED: Invalid database name in filename: $FILE_NAME"
+        FAILED_COUNT=$((FAILED_COUNT + 1))
+        echo ""
+        continue
+    fi
+    DB_NAME="$DB_NAME_CLEAN"
 
     echo "================================================"
     echo "[$TOTAL_COUNT] Processing: $FILE_NAME"
     echo "Database: $DB_NAME"
     echo "================================================"
 
-    # Create database if not exists
     echo "Creating database: $DB_NAME"
-    PGPASSWORD="$POSTGRES_PASSWORD" psql -h 127.0.0.1 -p 5432 -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
-        -c "SELECT 'CREATE DATABASE $DB_NAME' WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = '$DB_NAME')\gexec" 2>&1
+    psql -h 127.0.0.1 -p 5432 -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
+        -c "CREATE DATABASE \"$DB_NAME\"" 2>&1
 
     if [ $? -ne 0 ]; then
         echo "FAILED: Could not create database $DB_NAME"
@@ -73,15 +85,15 @@ for SQL_FILE in "$BACKUP_DIR"/*.sql "$BACKUP_DIR"/*.sql.gz; do
         continue
     fi
 
-    # Restore dump to the database
     echo "Restoring data..."
     case "$SQL_FILE" in
         *.gz)
-            gunzip -c "$SQL_FILE" | PGPASSWORD="$POSTGRES_PASSWORD" psql -h 127.0.0.1 -p 5432 -U "$POSTGRES_USER" -d "$DB_NAME"
+            gunzip -c "$SQL_FILE" 2>/dev/null | \
+                psql -h 127.0.0.1 -p 5432 -U "$POSTGRES_USER" -d "$DB_NAME"
             RESTORE_RESULT=$?
             ;;
         *)
-            PGPASSWORD="$POSTGRES_PASSWORD" psql -h 127.0.0.1 -p 5432 -U "$POSTGRES_USER" -d "$DB_NAME" < "$SQL_FILE"
+            psql -h 127.0.0.1 -p 5432 -U "$POSTGRES_USER" -d "$DB_NAME" < "$SQL_FILE"
             RESTORE_RESULT=$?
             ;;
     esac
@@ -105,9 +117,8 @@ echo "Failed: $FAILED_COUNT"
 echo "================================================"
 echo ""
 
-# Show all databases
 echo "All databases:"
-PGPASSWORD="$POSTGRES_PASSWORD" psql -h 127.0.0.1 -p 5432 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -t -A \
+psql -h 127.0.0.1 -p 5432 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -t -A \
     -c "SELECT datname FROM pg_database WHERE datistemplate = false ORDER BY datname;" 2>/dev/null | sed 's/^/  - /'
 
 echo ""

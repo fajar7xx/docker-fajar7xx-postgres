@@ -15,19 +15,28 @@ fi
 
 . "$ENV_FILE"
 
+# Create temp pgpass and temp file list
+PGPASS_TMP="/tmp/pgpass_restoreall_$$"
+TEMP_LIST="/tmp/restore_files_$$"
+trap 'rm -f "$PGPASS_TMP" "$TEMP_LIST"' EXIT
+echo "127.0.0.1:5432:$POSTGRES_DB:$POSTGRES_USER:$POSTGRES_PASSWORD" > "$PGPASS_TMP"
+chmod 600 "$PGPASS_TMP"
+export PGPASSFILE="$PGPASS_TMP"
+
 # Check if backup directory exists
 if [ ! -d "$BACKUP_DIR" ]; then
     echo "Error: Backup directory not found: $BACKUP_DIR"
     exit 1
 fi
 
-# Find all SQL files and count them
-SQL_FILES=$(find "$BACKUP_DIR" -type f \( -name "*.sql" -o -name "*.sql.gz" \) | sort)
-FILE_COUNT=$(echo "$SQL_FILES" | grep -c .)
+find "$BACKUP_DIR" -type f \( -name "*.sql" -o -name "*.sql.gz" \) | sort > "$TEMP_LIST"
 
-# Check if any SQL files found
-if [ -z "$SQL_FILES" ] || [ "$FILE_COUNT" -eq 0 ]; then
+FILE_COUNT=$(wc -l < "$TEMP_LIST")
+FILE_COUNT=$(echo "$FILE_COUNT" | tr -d ' ')
+
+if [ "$FILE_COUNT" -eq 0 ]; then
     echo "Error: No SQL files found in $BACKUP_DIR"
+    rm -f "$TEMP_LIST"
     exit 1
 fi
 
@@ -41,16 +50,15 @@ echo "================================================"
 echo ""
 echo "Files to restore:"
 
-# Display files with counter
 counter=1
-echo "$SQL_FILES" | while read -r file; do
+while read -r file; do
     if [ -n "$file" ]; then
         FILE_NAME=$(basename "$file")
         FILE_SIZE=$(du -h "$file" | cut -f1)
         echo "  $counter. $FILE_NAME ($FILE_SIZE)"
         counter=$((counter + 1))
     fi
-done
+done < "$TEMP_LIST"
 
 echo ""
 echo "================================================"
@@ -69,8 +77,7 @@ FAILED_COUNT=0
 FAILED_FILES=""
 CURRENT=0
 
-# Process each file
-echo "$SQL_FILES" | while read -r SQL_FILE; do
+while read -r SQL_FILE; do
     if [ -z "$SQL_FILE" ]; then
         continue
     fi
@@ -82,13 +89,13 @@ echo "$SQL_FILES" | while read -r SQL_FILE; do
     echo "[$CURRENT/$FILE_COUNT] Processing: $FILE_NAME"
     echo "================================================"
 
-    # Check if file is gzipped
     case "$SQL_FILE" in
         *.gz)
-            gunzip -c "$SQL_FILE" | PGPASSWORD="$POSTGRES_PASSWORD" psql -h 127.0.0.1 -p 5432 -U "$POSTGRES_USER" -d "$POSTGRES_DB" 2>/dev/null
+            gunzip -c "$SQL_FILE" 2>/dev/null | \
+                psql -h 127.0.0.1 -p 5432 -U "$POSTGRES_USER" -d "$POSTGRES_DB" 2>/dev/null
             ;;
         *)
-            PGPASSWORD="$POSTGRES_PASSWORD" psql -h 127.0.0.1 -p 5432 -U "$POSTGRES_USER" -d "$POSTGRES_DB" < "$SQL_FILE" 2>/dev/null
+            psql -h 127.0.0.1 -p 5432 -U "$POSTGRES_USER" -d "$POSTGRES_DB" < "$SQL_FILE" 2>/dev/null
             ;;
     esac
 
@@ -105,7 +112,7 @@ echo "$SQL_FILES" | while read -r SQL_FILE; do
         fi
     fi
     echo ""
-done
+done < "$TEMP_LIST"
 
 echo "================================================"
 echo "Restore Summary"
