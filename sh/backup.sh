@@ -14,12 +14,9 @@ fi
 
 . "$ENV_FILE"
 
-# Create temp pgpass to avoid password in process list
-PGPASS_TMP="/tmp/pgpass_backup_$$"
-trap 'rm -f "$PGPASS_TMP"' EXIT
-echo "127.0.0.1:5432:$POSTGRES_DB:$POSTGRES_USER:$POSTGRES_PASSWORD" > "$PGPASS_TMP"
-chmod 600 "$PGPASS_TMP"
-export PGPASSFILE="$PGPASS_TMP"
+. "$SCRIPT_DIR/db-common.sh"
+setup_pgpass "$(pgpass_escape "$POSTGRES_DB")" || exit 1
+umask 077
 
 # Default backup directory
 if [ -n "$1" ]; then
@@ -28,7 +25,7 @@ else
     BACKUP_DIR="$SCRIPT_DIR/../backup"
 fi
 
-mkdir -p "$BACKUP_DIR"
+mkdir -p "$BACKUP_DIR" || exit 1
 
 TIMESTAMP=$(date +%Y%m%d_%H%M%S)
 BACKUP_FILE="$BACKUP_DIR/backup_${POSTGRES_DB}_${TIMESTAMP}.sql"
@@ -45,7 +42,7 @@ echo ""
 
 echo "Starting backup..."
 
-pg_dump -h 127.0.0.1 -p 5432 -U "$POSTGRES_USER" \
+pg_dump -h 127.0.0.1 -p 5432 -U "$POSTGRES_USER" -w \
     --no-owner \
     --no-privileges \
     --format=plain \
@@ -66,8 +63,8 @@ if [ $? -eq 0 ]; then
     fi
 
     # Check for pg_dump SQL header
-    HEADER=$(head -c 5 "$BACKUP_FILE")
-    if [ "$HEADER" != "--" ] && [ "$HEADER" != "PGDMP" ]; then
+    HEADER=$(head -c 2 "$BACKUP_FILE")
+    if [ "$HEADER" != "--" ]; then
         echo "ERROR: Backup file has unexpected format. Keeping for inspection."
         exit 1
     fi
@@ -99,6 +96,7 @@ if [ $? -eq 0 ]; then
         FILE_SIZE=$(du -h "$BACKUP_FILE" | cut -f1)
         echo "File: $(basename "$BACKUP_FILE")"
         echo "Size: $FILE_SIZE"
+        exit 1
     fi
 else
     echo "Backup failed!"

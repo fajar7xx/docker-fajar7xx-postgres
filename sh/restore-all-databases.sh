@@ -15,12 +15,7 @@ fi
 
 . "$ENV_FILE"
 
-# Create temp pgpass
-PGPASS_TMP="/tmp/pgpass_restorealldb_$$"
-trap 'rm -f "$PGPASS_TMP"' EXIT
-echo "127.0.0.1:5432:$POSTGRES_DB:$POSTGRES_USER:$POSTGRES_PASSWORD" > "$PGPASS_TMP"
-chmod 600 "$PGPASS_TMP"
-export PGPASSFILE="$PGPASS_TMP"
+. "$SCRIPT_DIR/db-common.sh"
 
 # Check if backup directory exists
 if [ ! -d "$BACKUP_DIR" ]; then
@@ -43,6 +38,8 @@ if [ "$REPLY" != "y" ] && [ "$REPLY" != "Y" ]; then
     echo "Restore cancelled"
     exit 1
 fi
+
+setup_pgpass '*' || exit 1
 
 echo ""
 SUCCESS_COUNT=0
@@ -75,10 +72,7 @@ for SQL_FILE in "$BACKUP_DIR"/*.sql "$BACKUP_DIR"/*.sql.gz; do
     echo "================================================"
 
     echo "Creating database: $DB_NAME"
-    psql -h 127.0.0.1 -p 5432 -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
-        -c "CREATE DATABASE \"$DB_NAME\"" 2>&1
-
-    if [ $? -ne 0 ]; then
+    if ! restore_psql -d "$POSTGRES_DB" -c "CREATE DATABASE \"$DB_NAME\""; then
         echo "FAILED: Could not create database $DB_NAME"
         FAILED_COUNT=$((FAILED_COUNT + 1))
         echo ""
@@ -86,23 +80,11 @@ for SQL_FILE in "$BACKUP_DIR"/*.sql "$BACKUP_DIR"/*.sql.gz; do
     fi
 
     echo "Restoring data..."
-    case "$SQL_FILE" in
-        *.gz)
-            gunzip -c "$SQL_FILE" 2>/dev/null | \
-                psql -h 127.0.0.1 -p 5432 -U "$POSTGRES_USER" -d "$DB_NAME"
-            RESTORE_RESULT=$?
-            ;;
-        *)
-            psql -h 127.0.0.1 -p 5432 -U "$POSTGRES_USER" -d "$DB_NAME" < "$SQL_FILE"
-            RESTORE_RESULT=$?
-            ;;
-    esac
-
-    if [ $RESTORE_RESULT -eq 0 ]; then
+    if restore_sql "$DB_NAME" "$SQL_FILE"; then
         echo "SUCCESS: Database '$DB_NAME' restored"
         SUCCESS_COUNT=$((SUCCESS_COUNT + 1))
     else
-        echo "FAILED: Database '$DB_NAME' restore failed (exit code: $RESTORE_RESULT)"
+        echo "FAILED: Database '$DB_NAME' restore failed (exit code: $?)"
         FAILED_COUNT=$((FAILED_COUNT + 1))
     fi
     echo ""
@@ -118,8 +100,9 @@ echo "================================================"
 echo ""
 
 echo "All databases:"
-psql -h 127.0.0.1 -p 5432 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -t -A \
-    -c "SELECT datname FROM pg_database WHERE datistemplate = false ORDER BY datname;" 2>/dev/null | sed 's/^/  - /'
+restore_psql -d "$POSTGRES_DB" -t -A \
+    -c "SELECT datname FROM pg_database WHERE datistemplate = false ORDER BY datname;" | sed 's/^/  - /'
 
 echo ""
 echo "Done!"
+[ "$FAILED_COUNT" -eq 0 ]

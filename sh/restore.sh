@@ -26,12 +26,7 @@ if [ ! -f "$SQL_FILE" ]; then
     exit 1
 fi
 
-# Create temp pgpass to avoid password in process list
-PGPASS_TMP="/tmp/pgpass_restore_$$"
-trap 'rm -f "$PGPASS_TMP"' EXIT
-echo "127.0.0.1:5432:$POSTGRES_DB:$POSTGRES_USER:$POSTGRES_PASSWORD" > "$PGPASS_TMP"
-chmod 600 "$PGPASS_TMP"
-export PGPASSFILE="$PGPASS_TMP"
+. "$SCRIPT_DIR/db-common.sh"
 
 FILE_SIZE=$(du -h "$SQL_FILE" | cut -f1)
 FILE_NAME=$(basename "$SQL_FILE")
@@ -54,18 +49,10 @@ if [ "$REPLY" != "y" ] && [ "$REPLY" != "Y" ]; then
     exit 1
 fi
 
+setup_pgpass "$(pgpass_escape "$POSTGRES_DB")" || exit 1
 echo "Restoring database..."
 
-case "$SQL_FILE" in
-    *.gz)
-        gunzip -c "$SQL_FILE" | psql -h 127.0.0.1 -p 5432 -U "$POSTGRES_USER" -d "$POSTGRES_DB"
-        ;;
-    *)
-        psql -h 127.0.0.1 -p 5432 -U "$POSTGRES_USER" -d "$POSTGRES_DB" < "$SQL_FILE"
-        ;;
-esac
-
-if [ $? -eq 0 ]; then
+if restore_sql "$POSTGRES_DB" "$SQL_FILE"; then
     echo "Restore completed successfully!"
     echo "Database: $POSTGRES_DB"
 else
