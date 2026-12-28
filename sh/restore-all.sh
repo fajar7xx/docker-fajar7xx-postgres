@@ -15,13 +15,7 @@ fi
 
 . "$ENV_FILE"
 
-# Create temp pgpass and temp file list
-PGPASS_TMP="/tmp/pgpass_restoreall_$$"
-TEMP_LIST="/tmp/restore_files_$$"
-trap 'rm -f "$PGPASS_TMP" "$TEMP_LIST"' EXIT
-echo "127.0.0.1:5432:$POSTGRES_DB:$POSTGRES_USER:$POSTGRES_PASSWORD" > "$PGPASS_TMP"
-chmod 600 "$PGPASS_TMP"
-export PGPASSFILE="$PGPASS_TMP"
+. "$SCRIPT_DIR/db-common.sh"
 
 # Check if backup directory exists
 if [ ! -d "$BACKUP_DIR" ]; then
@@ -29,6 +23,8 @@ if [ ! -d "$BACKUP_DIR" ]; then
     exit 1
 fi
 
+setup_pgpass "$(pgpass_escape "$POSTGRES_DB")" || exit 1
+TEMP_LIST="$PG_WORK_DIR/files"
 find "$BACKUP_DIR" -type f \( -name "*.sql" -o -name "*.sql.gz" \) | sort > "$TEMP_LIST"
 
 FILE_COUNT=$(wc -l < "$TEMP_LIST")
@@ -36,7 +32,6 @@ FILE_COUNT=$(echo "$FILE_COUNT" | tr -d ' ')
 
 if [ "$FILE_COUNT" -eq 0 ]; then
     echo "Error: No SQL files found in $BACKUP_DIR"
-    rm -f "$TEMP_LIST"
     exit 1
 fi
 
@@ -89,17 +84,7 @@ while read -r SQL_FILE; do
     echo "[$CURRENT/$FILE_COUNT] Processing: $FILE_NAME"
     echo "================================================"
 
-    case "$SQL_FILE" in
-        *.gz)
-            gunzip -c "$SQL_FILE" 2>/dev/null | \
-                psql -h 127.0.0.1 -p 5432 -U "$POSTGRES_USER" -d "$POSTGRES_DB" 2>/dev/null
-            ;;
-        *)
-            psql -h 127.0.0.1 -p 5432 -U "$POSTGRES_USER" -d "$POSTGRES_DB" < "$SQL_FILE" 2>/dev/null
-            ;;
-    esac
-
-    if [ $? -eq 0 ]; then
+    if restore_sql "$POSTGRES_DB" "$SQL_FILE"; then
         echo "Success: $FILE_NAME"
         SUCCESS_COUNT=$((SUCCESS_COUNT + 1))
     else
@@ -121,9 +106,10 @@ echo "Successful: $SUCCESS_COUNT"
 echo "Failed: $FAILED_COUNT"
 echo "Total: $FILE_COUNT"
 
-if [ $FAILED_COUNT -gt 0 ] && [ -n "$FAILED_FILES" ]; then
+if [ "$FAILED_COUNT" -gt 0 ]; then
     echo ""
     echo "Failed files: $FAILED_FILES"
 fi
 
 echo "================================================"
+[ "$FAILED_COUNT" -eq 0 ]

@@ -263,6 +263,8 @@ Taruh file SQL dengan format nama `dump-<nama_db>-<timestamp>.sql` di `database-
 sh sh/restore-all-databases.sh
 ```
 
+Restore berhenti pada error SQL pertama di setiap file. Jika satu file gagal, batch tetap memproses file berikutnya dan mengembalikan status gagal. Perubahan yang sudah diterapkan tidak dibatalkan otomatis.
+
 ---
 
 ## Membuat Database Baru untuk Project
